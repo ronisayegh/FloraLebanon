@@ -8,6 +8,16 @@
       "developmentClient": true,
       "distribution": "internal"
     },
+    "test": {
+      "distribution": "internal",
+      "android": {
+        "buildType": "apk"
+      },
+      "env": {
+        "EXPO_OWNER": "roni_expo",
+        "EXPO_PROJECT_ID": "8531fde4-6e0e-4a1c-9732-cca83edae962"
+      }
+    },
     "preview": {
       "android": {
         "buildType": "apk"

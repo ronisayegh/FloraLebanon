@@ -2,6 +2,11 @@ const edgeToEdge = require('react-native-edge-to-edge/expo').default;
 const config = require('./default.config.json');
 const { ThemeValues } = require('./constants/Themes/theme-values');
 
+// Defaults are the production Expo project. Set EXPO_OWNER and EXPO_PROJECT_ID
+// to build under a different Expo account (e.g. personal test builds).
+const EXPO_OWNER = process.env.EXPO_OWNER || 'flora-lebanon';
+const EXPO_PROJECT_ID = process.env.EXPO_PROJECT_ID || (EXPO_OWNER === 'flora-lebanon' ? '7594bff4-1804-4244-aa48-c063f5672a97' : undefined);
+
 module.exports = {
   expo: {
     name: 'FloraLebanon Collect',
@@ -11,7 +16,7 @@ module.exports = {
     icon: './assets/images/app-icon-2.png',
     scheme: 'floralebanon',
     userInterfaceStyle: 'automatic',
-    owner: 'flora-lebanon',
+    owner: EXPO_OWNER,
     splash: {
       image: './assets/images/app-splash-icon-2.png',
       resizeMode: 'contain',
@@ -80,14 +85,14 @@ module.exports = {
     extra: {
       router: {},
       eas: {
-        projectId: '7594bff4-1804-4244-aa48-c063f5672a97',
+        projectId: EXPO_PROJECT_ID,
       },
     },
     runtimeVersion: {
       policy: 'appVersion',
     },
     updates: {
-      url: 'https://u.expo.dev/7594bff4-1804-4244-aa48-c063f5672a97',
+      url: EXPO_PROJECT_ID ? `https://u.expo.dev/${EXPO_PROJECT_ID}` : undefined,
     },
   },
 };
