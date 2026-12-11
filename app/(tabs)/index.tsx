@@ -6,7 +6,8 @@ import { GetCurrentFloweringPlants, GetHomeSummary } from '@/services';
 import { GlobalStyle } from '@/styles';
 import { useFocusEffect, useRouter } from 'expo-router';
 import React, { useCallback, useMemo, useState } from 'react';
-import { ActivityIndicator, Image, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { Image as ExpoImage } from 'expo-image';
+import { ActivityIndicator, StyleSheet, TouchableOpacity, View } from 'react-native';
 
 type LeaderboardTab = 'Top Villages' | 'Top Organizations' | 'Top Individuals';
 
@@ -150,7 +151,14 @@ export default function HomeScreen() {
                 >
                   <ThemedView variant="Transparent">
                     {cell.item.plant.image?.url ? (
-                      <Image source={{ uri: cell.item.plant.image.url }} style={styles.plantImage} />
+                      <ExpoImage
+                        source={{ uri: cell.item.plant.image.url }}
+                        style={[styles.plantImage, styles.plantImageLoading]}
+                        contentFit="cover"
+                        cachePolicy="memory-disk"
+                        recyclingKey={cell.item.plant.image.url}
+                        transition={200}
+                      />
                     ) : (
                       <ThemedView style={[styles.plantImage, styles.plantPlaceholder]} variant="Secondary">
                         <Leaf size={36} strokeWidth={1.5} />
@@ -210,6 +218,9 @@ const styles = StyleSheet.create({
     height: 144,
     borderRadius: 12,
     marginBottom: 8,
+  },
+  plantImageLoading: {
+    backgroundColor: '#E8EFE6',
   },
   plantPlaceholder: {
     justifyContent: 'center',
