@@ -1,7 +1,7 @@
 {
   "app": {
     "baseName": "flora_lebanon_app",
-    "build": 6,
+    "build": 7,
     "version": "1.0.3",
     "platform": "android",
     "dev": false,
