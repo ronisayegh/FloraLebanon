@@ -69,19 +69,20 @@ export default function MultiStepCaptureScreen() {
     onSecondary?: () => void;
   } | null>(null);
 
-  const activeStepIndices = useMemo(() => {
-    if (missionCode !== 'MISSING_PLANT_PHOTOS' || !missingStepNumbers || missingStepNumbers.length === 0) {
-      return STEPS.map((_, index) => index);
-    }
-
-    return Array.from(new Set(missingStepNumbers))
-      .sort((a, b) => a - b)
-      .map(stepNumber => stepNumber - 1);
-  }, [missionCode, missingStepNumbers]);
+  // Every capture, missions included, walks through all 14 steps in order. In a
+  // "Plants with Missing Photos" mission the steps the plant still needs are flagged,
+  // and steps it already has photos for can still be captured or skipped.
+  const activeStepIndices = useMemo(() => STEPS.map((_, index) => index), []);
+  const missionMissingSteps = useMemo(
+    () => (missionCode === 'MISSING_PLANT_PHOTOS' && missingStepNumbers && missingStepNumbers.length > 0 ? new Set(missingStepNumbers) : null),
+    // missingStepNumbers is re-parsed every render, so key on the raw param instead.
+    [missionCode, params.missingStepNumbers],
+  );
 
   const activeStepCount = activeStepIndices.length;
   const stepIndex = activeStepIndices[currentStep] ?? 0;
   const stepData = STEPS[stepIndex]!;
+  const missionStepStatus = missionMissingSteps ? (missionMissingSteps.has(stepIndex + 1) ? 'needed' : 'covered') : undefined;
   const currentStepImages = capturedImages[stepIndex] || [];
   const progressWidth = activeStepCount > 0 ? ((currentStep + 1) / activeStepCount) * 100 : 100;
   const resolvedVillageName = useMemo(() => resolvedVillage?.nameEn || resolvedVillage?.nameAr || resolvedVillage?.nameFr || null, [resolvedVillage]);
@@ -445,6 +446,7 @@ export default function MultiStepCaptureScreen() {
           <CaptureStepView
             currentStep={currentStep}
             activeStepCount={activeStepCount}
+            missionStepStatus={missionStepStatus}
             progressWidth={progressWidth}
             stepIndex={stepIndex}
             stepData={stepData}

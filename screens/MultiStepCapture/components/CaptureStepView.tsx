@@ -5,12 +5,13 @@ import { NormalizeRem, NormalizeRemFont, type FileType } from '@/constants/Helpe
 import { GlobalStyle } from '@/styles';
 import { Ionicons } from '@expo/vector-icons';
 import React, { useMemo, useState } from 'react';
-import { Image, LayoutChangeEvent, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { Image, LayoutChangeEvent, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { SPECIAL_FEATURES_INDEX, StepConfig, TOTAL_STEPS } from '../constants';
 
 type CaptureStepViewProps = {
   currentStep: number;
   activeStepCount: number;
+  missionStepStatus?: 'needed' | 'covered';
   progressWidth: number;
   stepIndex: number;
   stepData: StepConfig;
@@ -26,7 +27,7 @@ const CONTENT_PADDING = 16;
 const IMAGE_MARGIN_TOP = 20;
 
 const CaptureStepView = (props: CaptureStepViewProps) => {
-  const { currentStep, progressWidth, stepIndex, stepData, currentStepImages, containerBg, ...o } = props;
+  const { currentStep, activeStepCount, missionStepStatus, progressWidth, stepIndex, stepData, currentStepImages, containerBg, ...o } = props;
   const { onSelectImage, onRetakeLastImage, onRemoveImage, onNextStep } = o;
   const isSpecialFeaturesStep = stepIndex === SPECIAL_FEATURES_INDEX;
   const photoCount = currentStepImages.length;
@@ -35,7 +36,7 @@ const CaptureStepView = (props: CaptureStepViewProps) => {
   const photoCountLabel = `${photoCount} photo${photoCount === 1 ? '' : 's'} captured for this step`;
   const [contentSize, setContentSize] = useState({ width: 0, height: 0 });
   const [infoCardHeight, setInfoCardHeight] = useState(0);
-  const isSinglePhotoView = hasPhotos && !shouldShowSpecialGrid;
+  const stepLabel = `Step ${currentStep + 1} of ${activeStepCount || TOTAL_STEPS} \u2022 Take Photos of the SAME plant.`;
 
   const handleContentLayout = (event: LayoutChangeEvent) => {
     const { width, height } = event.nativeEvent.layout;
@@ -55,10 +56,26 @@ const CaptureStepView = (props: CaptureStepViewProps) => {
 
   return (
     <>
-      <ThemedTxt text={`Step ${currentStep + 1} of ${TOTAL_STEPS} \u2022 Take Photos of the SAME plant.`} variant="Secondary" center fontSize={11} style={GlobalStyle.bMar8} />
+      <ThemedTxt text={stepLabel} variant="Secondary" center fontSize={11} style={GlobalStyle.bMar8} />
       <View style={styles.progressContainer}>
         <View style={[styles.progressBar, { width: `${progressWidth}%` }]} />
       </View>
+      {missionStepStatus ? (
+        <View style={[styles.missionBadge, missionStepStatus === 'needed' ? styles.missionBadgeNeeded : styles.missionBadgeCovered]}>
+          <Ionicons
+            name={missionStepStatus === 'needed' ? 'alert-circle-outline' : 'checkmark-circle-outline'}
+            size={14}
+            color={missionStepStatus === 'needed' ? MainColor : '#2E9B4B'}
+          />
+          <ThemedTxt
+            text={missionStepStatus === 'needed' ? 'Needed for this mission' : 'Photo already covered. Add more or skip.'}
+            color={missionStepStatus === 'needed' ? MainColor : '#2E9B4B'}
+            fontSize={11}
+            fontWeight="600"
+            style={styles.missionBadgeTxt}
+          />
+        </View>
+      ) : null}
 
       <View style={styles.content} onLayout={handleContentLayout}>
         <ThemedView style={styles.infoCard} onLayout={handleInfoCardLayout}>
@@ -75,7 +92,11 @@ const CaptureStepView = (props: CaptureStepViewProps) => {
           style={[
             styles.imageContainer,
             shouldShowSpecialGrid && styles.gridPadding,
-            isSinglePhotoView && squareImageSize ? { width: squareImageSize, height: squareImageSize } : null,
+            // The measured size must apply to every state (placeholder, single photo and the
+            // multi-photo grid); without it the box sizes to the full width and runs over the
+            // footer buttons on steps with tall info text, such as Special Features.
+            squareImageSize ? { width: squareImageSize, height: squareImageSize } : null,
+            shouldShowSpecialGrid && styles.gridContainer,
             { backgroundColor: !hasPhotos ? '#FEFEFE' : containerBg },
           ]}
         >
@@ -84,19 +105,19 @@ const CaptureStepView = (props: CaptureStepViewProps) => {
           ) : (
             <View style={styles.imageWrapper}>
               {shouldShowSpecialGrid ? (
-                <View style={styles.grid}>
+                <ScrollView contentContainerStyle={styles.grid} showsVerticalScrollIndicator={photoCount > 9}>
                   {currentStepImages.map((img, idx) => (
-                    <View key={idx} style={styles.gridItem}>
-                      <Image source={{ uri: img.uri }} style={GlobalStyle.flex} resizeMode="cover" />
+                    <View key={`${img.uri}-${idx}`} style={styles.gridItem}>
+                      <Image source={{ uri: img.uri }} style={GlobalStyle.flex} resizeMode="cover" resizeMethod="resize" />
                       <TouchableOpacity style={styles.removeBtn} onPress={() => onRemoveImage(idx)}>
                         <Ionicons name="close-circle" size={20} color="red" />
                       </TouchableOpacity>
                     </View>
                   ))}
-                </View>
+                </ScrollView>
               ) : (
                 <View style={styles.singleImageWrapper}>
-                  <Image source={{ uri: currentStepImages[0].uri }} style={styles.previewImage} resizeMode="contain" />
+                  <Image source={{ uri: currentStepImages[0].uri }} style={styles.previewImage} resizeMode="contain" resizeMethod="resize" />
                   <TouchableOpacity style={styles.removeBtn} onPress={() => onRemoveImage(0)}>
                     <Ionicons name="close-circle" size={22} color="red" />
                   </TouchableOpacity>
@@ -151,10 +172,30 @@ const styles = StyleSheet.create({
     height: '100%',
     backgroundColor: MainColor,
   },
+  missionBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'center',
+    marginTop: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  missionBadgeNeeded: {
+    borderColor: MainColor,
+  },
+  missionBadgeCovered: {
+    borderColor: '#2E9B4B',
+  },
+  missionBadgeTxt: {
+    marginLeft: 4,
+  },
   content: {
     flex: 1,
     padding: 16,
     alignItems: 'center',
+    overflow: 'hidden',
   },
   infoCard: {
     flexDirection: 'row',
@@ -194,6 +235,9 @@ const styles = StyleSheet.create({
   },
   gridPadding: {
     padding: 10,
+  },
+  gridContainer: {
+    justifyContent: 'flex-start',
   },
   imageWrapper: {
     width: '100%',

@@ -77,7 +77,7 @@ const SubmitResultView = ({ submitResult, onBack, onReset }: SubmitResultViewPro
             <ThemedTxt text="Observation Details" color={MainColor} rem={1.1} style={GlobalStyle.bMar12} />
             {submitResult.detailRows.map(row => (
               <View key={row.label} style={styles.resultDetailRow}>
-                <ThemedTxt text={`${row.label}:`} variant="Secondary" fontSize={15} />
+                <ThemedTxt text={`${row.label}:`} variant="Secondary" fontSize={15} style={styles.resultDetailLabel} />
                 <ThemedTxt text={row.value} color={MainColor} fontSize={15} style={styles.resultDetailValue} />
               </View>
             ))}
@@ -145,9 +145,15 @@ const styles = StyleSheet.create({
     marginTop: 10,
     gap: 12,
   },
+  // Values read left-to-right next to a fixed-width label column. They were
+  // right-aligned, so wrapped values (IDs, reasons, coordinates) looked RTL.
+  resultDetailLabel: {
+    width: '38%',
+  },
   resultDetailValue: {
     flex: 1,
-    textAlign: 'right',
+    textAlign: 'left',
+    writingDirection: 'ltr',
   },
   resultHint: {
     marginHorizontal: 16,

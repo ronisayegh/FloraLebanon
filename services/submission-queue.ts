@@ -314,6 +314,12 @@ const classifyFailureReason = (failure: ApiFailure): QueueReason => {
     return buildQueueReason('NO_USER', 'You need to login first before submitting this observation.', serverCode);
   }
 
+  // An upload that times out reached the server but did not finish in time; it is
+  // not an offline device, so don't tell the user they have no internet.
+  if (!failure.status && /timeout|ECONNABORTED/i.test(`${message} ${serverCode || ''}`)) {
+    return buildQueueReason('SERVER_UNAVAILABLE', 'The upload took too long to finish. We will try again later.', serverCode);
+  }
+
   if (!failure.status || /network|internet|offline|timeout|fetch|connection/i.test(message)) {
     return buildQueueReason('NO_NETWORK', 'No internet connection. This observation is waiting for network access.', serverCode);
   }

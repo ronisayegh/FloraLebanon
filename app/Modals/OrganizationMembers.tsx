@@ -34,12 +34,15 @@ const getConfirmationText = (action: ConfirmationAction | null) => {
 };
 
 export default function OrganizationMembersScreen() {
-  const params = useLocalSearchParams<{ organizationId?: string | string[]; organizationName?: string | string[] }>();
+  const params = useLocalSearchParams<{ organizationId?: string | string[]; organizationName?: string | string[]; readOnly?: string | string[] }>();
   const { showDialog, dialogNode } = useAppDialog();
   const currentUserId = useDefaultContext().SessionContext.value.user?.id;
   const organizationId = getParamValue(params.organizationId);
   const organizationName = getParamValue(params.organizationName) || 'Organization';
+  // Regular members open the same screen without the manager controls.
+  const isReadOnly = getParamValue(params.readOnly) === '1';
   const [members, setMembers] = useState<OrganizationMemberSummary[]>([]);
+  const [organizationInfo, setOrganizationInfo] = useState<{ description?: string | null; scoreCached?: number }>({});
   const [email, setEmail] = useState('');
   const [roleInOrganization, setRoleInOrganization] = useState<string>('Collector');
   const [isLoading, setLoading] = useState(true);
@@ -60,7 +63,8 @@ export default function OrganizationMembersScreen() {
         showDialog({ title: 'Load failed', message: response.error.message });
         return;
       }
-      setMembers(response.data.members);
+      setMembers(response.data.members ?? []);
+      setOrganizationInfo({ description: response.data.description, scoreCached: response.data.scoreCached });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Unable to load organization members right now.';
       showDialog({ title: 'Load failed', message });
@@ -160,7 +164,15 @@ export default function OrganizationMembersScreen() {
       <ThemedView style={GlobalStyle.flex} variant="Container">
         <ModalHeader />
         <Scroll contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive">
-          <Card showBorder borderColor={MainColor} style={styles.card}>
+          {isReadOnly ? (
+            <OrganizationSummaryCard
+              name={organizationName}
+              description={organizationInfo.description}
+              scoreCached={organizationInfo.scoreCached}
+              memberCount={activeMembers.length}
+            />
+          ) : null}
+          {isReadOnly ? null : <Card showBorder borderColor={MainColor} style={styles.card}>
             <ThemedTxt text={organizationName} color={MainColor} fontWeight="700" rem={2} />
             <ThemedTxt
               text="Invite members by email and manage active or pending organization members."
@@ -189,9 +201,9 @@ export default function OrganizationMembersScreen() {
               onPress={handleInvite}
               rem={1.2}
             />
-          </Card>
+          </Card>}
 
-          <Card showBorder borderColor={MainColor} style={[styles.card, GlobalStyle.tMar16]}>
+          {isReadOnly ? null : <Card showBorder borderColor={MainColor} style={[styles.card, GlobalStyle.tMar16]}>
             <View style={[GlobalStyle.row, GlobalStyle.spaceBetween, GlobalStyle.alignCenter]}>
               <ThemedTxt text="Pending Invitations" color={MainColor} fontWeight="700" rem={1.25} />
               {isLoading ? <ThemedTxt text="Loading..." variant="Secondary" fontSize={11} /> : null}
@@ -211,11 +223,14 @@ export default function OrganizationMembersScreen() {
                 />
               ))
             )}
-          </Card>
+          </Card>}
 
           <Card showBorder borderColor={MainColor} style={[styles.card, GlobalStyle.tMar16]}>
-            <ThemedTxt text="Active Members" color={MainColor} fontWeight="700" rem={1.25} />
-            {activeManager?.user?.id === currentUserId ? (
+            <View style={[GlobalStyle.row, GlobalStyle.spaceBetween, GlobalStyle.alignCenter]}>
+              <ThemedTxt text="Active Members" color={MainColor} fontWeight="700" rem={1.25} />
+              {isReadOnly && isLoading ? <ThemedTxt text="Loading..." variant="Secondary" fontSize={11} /> : null}
+            </View>
+            {!isReadOnly && activeManager?.user?.id === currentUserId ? (
               <ThemedTxt
                 text="You cannot remove yourself while you are the current manager. Promote another active member first."
                 variant="Secondary"
@@ -231,6 +246,7 @@ export default function OrganizationMembersScreen() {
                 <MemberRow
                   key={member.id}
                   member={member}
+                  readOnly={isReadOnly}
                   actionLabel="Remove"
                   onAction={() => setConfirmationAction({ type: 'removeMember', member })}
                   showMakeManager={member.roleInOrganization !== 'Manager'}
@@ -262,8 +278,9 @@ function MemberRow(props: {
   onMakeManager?: () => void;
   disableRemove?: boolean;
   isLoading?: boolean;
+  readOnly?: boolean;
 }) {
-  const { member, actionLabel, onAction, showMakeManager, onMakeManager, disableRemove, isLoading } = props;
+  const { member, actionLabel, onAction, showMakeManager, onMakeManager, disableRemove, isLoading, readOnly } = props;
   const displayName = getMemberDisplayName(member);
 
   return (
@@ -271,7 +288,7 @@ function MemberRow(props: {
       <View style={[GlobalStyle.row, GlobalStyle.spaceBetween, GlobalStyle.alignCenter]}>
         <View style={GlobalStyle.flex}>
           <ThemedTxt text={displayName} fontWeight="700" fontSize={14} />
-          {member.user?.email ? <ThemedTxt text={member.user.email} variant="Secondary" fontSize={12} style={GlobalStyle.tMar4} /> : null}
+          {member.user?.email && !readOnly ? <ThemedTxt text={member.user.email} variant="Secondary" fontSize={12} style={GlobalStyle.tMar4} /> : null}
           {member.roleInOrganization ? <ThemedTxt text={member.roleInOrganization} variant="Secondary" fontSize={12} style={GlobalStyle.tMar4} /> : null}
           <ThemedTxt
             text={
@@ -282,7 +299,7 @@ function MemberRow(props: {
             style={GlobalStyle.tMar4}
           />
         </View>
-        <View style={styles.memberActions}>
+        {readOnly ? null : <View style={styles.memberActions}>
           {showMakeManager && onMakeManager ? (
             <ThemedBtnTxt
               text={isLoading ? 'Saving...' : 'Make Manager'}
@@ -303,9 +320,35 @@ function MemberRow(props: {
             enabled={!disableRemove && !isLoading}
             rem={1}
           />
-        </View>
+        </View>}
       </View>
     </ThemedView>
+  );
+}
+
+function OrganizationSummaryCard(props: { name: string; description?: string | null; scoreCached?: number; memberCount: number }) {
+  const { name, description, scoreCached, memberCount } = props;
+
+  return (
+    <Card showBorder borderColor={MainColor} style={styles.card}>
+      <ThemedTxt text={name} color={MainColor} fontWeight="700" rem={2} />
+      {description ? <ThemedTxt text={description} variant="Secondary" style={[GlobalStyle.tMar4, NormalizeRemFont(1, 1.4)]} /> : null}
+      <View style={[GlobalStyle.row, GlobalStyle.tMar12]}>
+        <ThemedView variant="Secondary" style={[styles.statBox, GlobalStyle.flex]}>
+          <ThemedTxt text={String(memberCount)} color={MainColor} fontWeight="700" fontSize={18} center />
+          <ThemedTxt text="Members" variant="Secondary" fontSize={12} center />
+        </ThemedView>
+        <ThemedView variant="Secondary" style={[styles.statBox, GlobalStyle.flex, GlobalStyle.lMar8]}>
+          <ThemedTxt text={typeof scoreCached === 'number' ? String(scoreCached) : '-'} color={MainColor} fontWeight="700" fontSize={18} center />
+          <ThemedTxt text="Organization points" variant="Secondary" fontSize={12} center />
+        </ThemedView>
+      </View>
+      <ThemedTxt
+        text="Your verified submissions add points to this organization. Only the organization manager can invite or remove members."
+        variant="Secondary"
+        style={[GlobalStyle.tMar12, NormalizeRemFont(0.75, 1.4)]}
+      />
+    </Card>
   );
 }
 
@@ -326,6 +369,10 @@ const styles = StyleSheet.create({
     padding: 12,
     borderRadius: 12,
     marginTop: 16,
+  },
+  statBox: {
+    padding: 10,
+    borderRadius: 12,
   },
   memberBox: {
     padding: 12,

@@ -25,6 +25,15 @@ import { router, useFocusEffect } from 'expo-router';
 import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Image, StyleSheet, TouchableOpacity, View } from 'react-native';
 
+const getMembershipMeta = (membership: OrganizationMemberSummary) =>
+  [
+    membership.roleInOrganization,
+    typeof membership.organization.scoreCached === 'number' ? `${membership.organization.scoreCached} pts` : null,
+    membership.joinedAt ? `Joined ${formatShortDate(membership.joinedAt)}` : null,
+  ]
+    .filter(Boolean)
+    .join(' \u2022 ');
+
 export default function ProfileScreen() {
   const [showModal, setShowModal] = useState(false);
   const [showBadgesModal, setShowBadgesModal] = useState(false);
@@ -86,6 +95,20 @@ export default function ProfileScreen() {
   }, [RandomContext, SessionContext, session.status, showDialog]);
 
   const canManageOrganization = useCallback((membership: OrganizationMemberSummary) => membership.roleInOrganization === 'Manager', [session.user?.role]);
+
+  const openOrganization = useCallback(
+    (membership: OrganizationMemberSummary) => {
+      router.push({
+        pathname: '/Modals/OrganizationMembers',
+        params: {
+          organizationId: membership.organization.id,
+          organizationName: membership.organization.name,
+          readOnly: canManageOrganization(membership) ? undefined : '1',
+        },
+      } as any);
+    },
+    [canManageOrganization],
+  );
 
   const loadSubmissions = useCallback(async () => {
     if (session.status !== 'authenticated') {
@@ -331,43 +354,46 @@ export default function ProfileScreen() {
                   </ThemedView>
                 ) : (
                   memberships.map(membership => (
-                    <ThemedView key={membership.id} variant="Secondary" style={[styles.orgBox, GlobalStyle.tMar8]}>
-                      <View style={[GlobalStyle.row, GlobalStyle.spaceBetween, GlobalStyle.alignCenter]}>
-                        <View style={GlobalStyle.flex}>
-                          <ThemedTxt text={membership.organization.name} fontWeight="700" fontSize={14} />
-                          {membership.roleInOrganization ? (
-                            <ThemedTxt text={membership.roleInOrganization} variant="Secondary" fontSize={12} style={GlobalStyle.tMar4} />
-                          ) : null}
-                          {membership.joinedAt ? (
-                            <ThemedTxt text={`Joined ${formatShortDate(membership.joinedAt)}`} variant="Secondary" fontSize={11} style={GlobalStyle.tMar4} />
-                          ) : null}
+                    // The whole row opens the organization: managers get the manage screen,
+                    // other members a read-only view of the organization and its members.
+                    <TouchableOpacity
+                      key={membership.id}
+                      activeOpacity={0.8}
+                      onPress={() => openOrganization(membership)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Open ${membership.organization.name}`}>
+                      <ThemedView variant="Secondary" style={[styles.orgBox, styles.orgRow, GlobalStyle.tMar8]}>
+                        <View style={[GlobalStyle.row, GlobalStyle.spaceBetween, GlobalStyle.alignCenter]}>
+                          <View style={GlobalStyle.flex}>
+                            <ThemedTxt text={membership.organization.name} fontWeight="700" fontSize={14} />
+                            {membership.organization.description ? (
+                              <ThemedTxt text={membership.organization.description} variant="Secondary" fontSize={12} numberOfLines={2} style={GlobalStyle.tMar4} />
+                            ) : null}
+                            <ThemedTxt text={getMembershipMeta(membership)} variant="Secondary" fontSize={11} style={GlobalStyle.tMar4} />
+                          </View>
+                          <View style={styles.membershipActions}>
+                            {canManageOrganization(membership) ? (
+                              <ThemedBtnTxt
+                                text="Manage"
+                                variant="OutLine"
+                                buttonStyle={styles.manageBtn}
+                                onPress={() => openOrganization(membership)}
+                                rem={1}
+                              />
+                            ) : (
+                              <ThemedBtnTxt
+                                text="Leave"
+                                variant="OutLine"
+                                buttonStyle={styles.leaveBtn}
+                                rem={1}
+                                onPress={() => setLeaveOrganizationTarget(membership)}
+                              />
+                            )}
+                            <Ionicons name="chevron-forward" size={18} color={MainColor} style={GlobalStyle.tMar4} />
+                          </View>
                         </View>
-                        <View style={styles.membershipActions}>
-                          {canManageOrganization(membership) ? (
-                            <ThemedBtnTxt
-                              text="Manage"
-                              variant="OutLine"
-                              buttonStyle={styles.manageBtn}
-                              onPress={() =>
-                                router.push({
-                                  pathname: '/Modals/OrganizationMembers',
-                                  params: { organizationId: membership.organization.id, organizationName: membership.organization.name },
-                                } as any)
-                              }
-                              rem={1}
-                            />
-                          ) : (
-                            <ThemedBtnTxt
-                              text="Leave"
-                              variant="OutLine"
-                              buttonStyle={styles.leaveBtn}
-                              rem={1}
-                              onPress={() => setLeaveOrganizationTarget(membership)}
-                            />
-                          )}
-                        </View>
-                      </View>
-                    </ThemedView>
+                      </ThemedView>
+                    </TouchableOpacity>
                   ))
                 )}
               </View>
@@ -379,6 +405,22 @@ export default function ProfileScreen() {
                     variant="Secondary"
                     rem={0.75}
                     style={GlobalStyle.tMar4}
+                  />
+                </ThemedView>
+                <ThemedView variant="Secondary" style={[styles.organizationInfoBox, GlobalStyle.tMar8]}>
+                  <ThemedTxt text="Start an organization" fontWeight="600" rem={0.875} />
+                  <ThemedTxt
+                    text="Run a club, school, NGO or field team? Request a new organization and our team will review it."
+                    variant="Secondary"
+                    rem={0.75}
+                    style={GlobalStyle.tMar4}
+                  />
+                  <ThemedBtnTxt
+                    text="Request an organization"
+                    variant="OutLine"
+                    buttonStyle={[styles.inlineBtn, GlobalStyle.tMar8]}
+                    onPress={() => router.push('/Modals/RequestOrganization' as any)}
+                    rem={1}
                   />
                 </ThemedView>
                 <ThemedView variant="Secondary" style={[styles.organizationInfoBox, GlobalStyle.tMar8]}>
@@ -524,6 +566,9 @@ const styles = StyleSheet.create({
   membershipActions: {
     marginLeft: 12,
     alignItems: 'flex-end',
+  },
+  orgRow: {
+    paddingVertical: 8,
   },
   inlineBtn: {
     padding: 6,

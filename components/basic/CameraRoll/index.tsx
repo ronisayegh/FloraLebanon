@@ -2,6 +2,7 @@ import { FileType, toFileType } from '@/constants/Helper';
 import { MaterialIcons } from '@expo/vector-icons';
 import { CameraFlashKey, StoreManager } from '@/constants/Stores';
 import { CameraRatio, CameraView, useCameraPermissions } from 'expo-camera';
+import { File } from 'expo-file-system';
 import * as ImageManipulator from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
 import { router } from 'expo-router';
@@ -32,7 +33,9 @@ const CAPTURE_ICON_SIZE = 60;
 // Sits just above the footer row (82px capture button + 20px padding + gap).
 const PHONE_CAMERA_BTN_OFFSET = 112;
 const ZOOM_SENSITIVITY = 0.35;
-const SQUARE_CAPTURE_ZOOM_CROP_COMPENSATION = 0.5;
+// Longest side kept for in-app captures. Full sensor-size photos were held in
+// memory by the capture screens and slowed the camera over long sessions.
+const CAPTURE_MAX_DIMENSION = 2048;
 
 const isSameRatio = (left?: RatioOption, right?: RatioOption) => {
   if (!left && !right) return true;
@@ -45,33 +48,39 @@ const getRatioLabel = (value?: RatioOption) => {
   return `${value[0]}:${value[1]}`;
 };
 
-const getNativeCameraRatio = (value?: RatioOption) => {
-  if (!value) return undefined;
-  const label = getRatioLabel(value);
-  return label === '1:1' || label === '4:3' || label === '16:9' ? label : undefined;
+// The camera always streams a 4:3 frame (16:9 when that ratio is picked on Android),
+// and the preview is sized to exactly that frame. The ratio guide then marks the part
+// that gets kept, so what the user frames is what the saved photo contains. Previously
+// a 1:1 picture size was forced on Android and the preview was centre-cropped into a
+// square, so preview and photo showed different areas.
+const getSensorAspect = (value?: RatioOption) => (Platform.OS === 'android' && value?.[0] === 16 && value?.[1] === 9 ? 16 / 9 : 4 / 3);
+const getNativeCameraRatio = (value?: RatioOption): CameraRatio | undefined => {
+  if (Platform.OS !== 'android') return undefined;
+  return getSensorAspect(value) === 16 / 9 ? '16:9' : '4:3';
 };
 
-const getPictureSizeRatio = (size: string) => {
-  const [width, height] = size.split('x').map(Number);
-  if (!width || !height) return null;
-  return width / height;
+// Largest rect with the given long/short ratio, oriented like the container, that fits in it.
+const fitAspect = (width: number, height: number, longOverShort: number) => {
+  const isPortrait = height >= width;
+  const targetRatio = isPortrait ? 1 / longOverShort : longOverShort; // width / height
+  if (width / height > targetRatio) return { width: height * targetRatio, height };
+  return { width, height: width / targetRatio };
 };
-
-const getLargestSquarePictureSize = (sizes: string[]) =>
-  sizes
-    .filter(size => {
-      const ratio = getPictureSizeRatio(size);
-      return ratio !== null && Math.abs(ratio - 1) < 0.01;
-    })
-    .sort((left, right) => {
-      const [leftWidth = 0, leftHeight = 0] = left.split('x').map(Number);
-      const [rightWidth = 0, rightHeight = 0] = right.split('x').map(Number);
-      return rightWidth * rightHeight - leftWidth * leftHeight;
-    })[0];
 
 const getEffectiveTargetRatio = (width: number, height: number, ratio: [number, number]) => {
   const isPortrait = height >= width;
   return isPortrait ? ratio[1] / ratio[0] : ratio[0] / ratio[1];
+};
+
+const noopZoomChange = () => {};
+
+const deleteFileQuietly = (uri: string) => {
+  try {
+    const file = new File(uri);
+    if (file.exists) file.delete();
+  } catch (_error) {
+    // Best effort: a leftover cache file is harmless.
+  }
 };
 
 const clampZoom = (value: number) => Math.min(1.0, Math.max(0.0, value));
@@ -90,9 +99,7 @@ type CameraPreviewProps = {
   facing: 'back' | 'front';
   flash: CameraFlashMode;
   nativeCameraRatio?: CameraRatio;
-  pictureSize?: string;
-  ratioGuideStyle: { width: number; height: number } | null;
-  syncPictureSize: () => void | Promise<void>;
+  cameraFrameStyle: { width: number; height: number } | null;
   onCameraOrientationChange: (orientation: 'portrait' | 'portraitUpsideDown' | 'landscapeLeft' | 'landscapeRight') => void;
   onPreviewLayout: (event: LayoutChangeEvent) => void;
   onZoomChange: (zoom: number) => void;
@@ -107,9 +114,7 @@ const CameraPreview = React.memo(
     facing,
     flash,
     nativeCameraRatio,
-    pictureSize,
-    ratioGuideStyle,
-    syncPictureSize,
+    cameraFrameStyle,
     onCameraOrientationChange,
     onPreviewLayout,
     onZoomChange,
@@ -184,16 +189,14 @@ const CameraPreview = React.memo(
     return (
       <GestureDetector gesture={pinchGesture}>
         <View style={styles.previewContainer} onLayout={onPreviewLayout}>
-          <View style={[styles.cameraPreviewContainer, ratioGuideStyle ?? styles.freeCameraPreview]}>
+          <View style={[styles.cameraPreviewContainer, cameraFrameStyle ?? styles.freeCameraPreview]}>
             <CameraView
               style={cameraStyle}
               facing={facing}
               zoom={zoom}
               flash={flash}
               ratio={nativeCameraRatio}
-              pictureSize={pictureSize}
               ref={cameraRef}
-              onCameraReady={syncPictureSize}
               responsiveOrientationWhenOrientationLocked
               onResponsiveOrientationChanged={event => onCameraOrientationChange(event.orientation)}
             />
@@ -219,12 +222,9 @@ export const CameraRoll: React.FC<CameraRollProps> = props => {
   const [isProcessingCapture, setProcessingCapture] = useState(false);
   const [activeRatio, setActiveRatio] = useState<RatioOption>(ratio);
   const [flash, setFlash] = useState<CameraFlashMode>('off');
-  const [pictureSize, setPictureSize] = useState<string | undefined>();
   const [cropSource, setCropSource] = useState<{ image: FileType; width: number; height: number; ratio?: [number, number] } | null>(null);
-  const zoomRef = useRef(0);
   const hasRatio = !!activeRatio && activeRatio[0] > 0 && activeRatio[1] > 0;
-  const isSquareRatio = activeRatio?.[0] === 1 && activeRatio?.[1] === 1;
-  const nativeCameraRatio = Platform.OS === 'android' && !pictureSize ? (getNativeCameraRatio(activeRatio) as CameraRatio | undefined) : undefined;
+  const nativeCameraRatio = getNativeCameraRatio(activeRatio);
   const rotationDeg = useSharedValue(0);
   const controlsDisabled = isProcessingCapture;
 
@@ -242,45 +242,49 @@ export const CameraRoll: React.FC<CameraRollProps> = props => {
     transform: [{ rotate: `${rotationDeg.value}deg` }],
   }));
 
-  const cropToRatio = async (
+  // Crops the captured photo to the active ratio (centred, matching the on-screen
+  // guide) and downsizes it in a single pass. The camera has already applied the
+  // zoom to the photo, so no extra zoom crop is done here.
+  const processCapturedPhoto = async (
     file: FileType,
     sourceSize?: {
       width?: number | null;
       height?: number | null;
     },
-    captureZoom = 0,
   ) => {
-    if (!hasRatio || !activeRatio) return file;
-
     const originalWidth = sourceSize?.width ?? 0;
     const originalHeight = sourceSize?.height ?? 0;
 
     if (!originalWidth || !originalHeight) return file;
 
-    const targetRatio = getEffectiveTargetRatio(originalWidth, originalHeight, activeRatio);
-    const originalRatio = originalWidth / originalHeight;
-
     let cropWidth = originalWidth;
     let cropHeight = originalHeight;
 
-    if (originalRatio > targetRatio) cropWidth = Math.round(originalHeight * targetRatio);
-    else cropHeight = Math.round(originalWidth / targetRatio);
-
-    if (isSquareRatio && captureZoom > 0) {
-      const compensationScale = 1 + captureZoom * SQUARE_CAPTURE_ZOOM_CROP_COMPENSATION;
-      cropWidth = Math.round(cropWidth / compensationScale);
-      cropHeight = Math.round(cropHeight / compensationScale);
+    if (hasRatio && activeRatio) {
+      const targetRatio = getEffectiveTargetRatio(originalWidth, originalHeight, activeRatio);
+      const originalRatio = originalWidth / originalHeight;
+      if (originalRatio > targetRatio) cropWidth = Math.round(originalHeight * targetRatio);
+      else cropHeight = Math.round(originalWidth / targetRatio);
     }
 
-    const originX = Math.max(0, Math.round((originalWidth - cropWidth) / 2));
-    const originY = Math.max(0, Math.round((originalHeight - cropHeight) / 2));
+    const actions: ImageManipulator.Action[] = [];
+    if (cropWidth !== originalWidth || cropHeight !== originalHeight) {
+      const originX = Math.max(0, Math.round((originalWidth - cropWidth) / 2));
+      const originY = Math.max(0, Math.round((originalHeight - cropHeight) / 2));
+      actions.push({ crop: { originX, originY, width: cropWidth, height: cropHeight } });
+    }
+    if (Math.max(cropWidth, cropHeight) > CAPTURE_MAX_DIMENSION) {
+      actions.push({ resize: cropWidth >= cropHeight ? { width: CAPTURE_MAX_DIMENSION } : { height: CAPTURE_MAX_DIMENSION } });
+    }
+    if (actions.length === 0) return file;
 
-    const cropped = await ImageManipulator.manipulateAsync(file.uri, [{ crop: { originX, originY, width: cropWidth, height: cropHeight } }], {
+    const processed = await ImageManipulator.manipulateAsync(file.uri, actions, {
       compress: CAPTURE_CROP_JPEG_QUALITY,
       format: ImageManipulator.SaveFormat.JPEG,
     });
 
-    return toFileType({ uri: cropped.uri, width: cropped.width, height: cropped.height });
+    deleteFileQuietly(file.uri);
+    return toFileType({ uri: processed.uri, width: processed.width, height: processed.height });
   };
 
   React.useEffect(() => {
@@ -301,23 +305,15 @@ export const CameraRoll: React.FC<CameraRollProps> = props => {
     };
   }, []);
 
-  React.useEffect(() => {
-    setPictureSize(undefined);
-  }, [facing, activeRatio]);
-
-  const syncPictureSize = useCallback(async () => {
-    if (Platform.OS !== 'android' || !isSquareRatio || !cameraRef.current) {
-      setPictureSize(undefined);
-      return;
-    }
-
-    const sizes = await cameraRef.current.getAvailablePictureSizesAsync();
-    setPictureSize(getLargestSquarePictureSize(sizes));
-  }, [isSquareRatio]);
-
-  const updateCurrentZoom = useCallback((nextZoom: number) => {
-    zoomRef.current = nextZoom;
+  // Stable references so the memoized CameraPreview doesn't re-render on every parent render.
+  const onPreviewLayout = useCallback((event: LayoutChangeEvent) => {
+    const { width, height } = event.nativeEvent.layout;
+    setPreviewSize(current => (current.width === width && current.height === height ? current : { width, height }));
   }, []);
+  const cameraFrameStyle = React.useMemo(
+    () => (previewSize.width && previewSize.height ? fitAspect(previewSize.width, previewSize.height, getSensorAspect(activeRatio)) : null),
+    [activeRatio, previewSize.height, previewSize.width],
+  );
 
   if (!permission) return <View />;
 
@@ -382,7 +378,7 @@ export const CameraRoll: React.FC<CameraRollProps> = props => {
       if (!data) return;
 
       const originalFile = toFileType(data);
-      const file = await cropToRatio(originalFile, data, zoomRef.current);
+      const file = await processCapturedPhoto(originalFile, data);
       await completeCapturedFile(file);
     } finally {
       setProcessingCapture(false);
@@ -513,22 +509,10 @@ export const CameraRoll: React.FC<CameraRollProps> = props => {
       return RATIO_OPTIONS[nextIndex];
     });
   };
-  const onPreviewLayout = (event: LayoutChangeEvent) => {
-    const { width, height } = event.nativeEvent.layout;
-    setPreviewSize({ width, height });
-  };
   const ratioGuideStyle = (() => {
-    if (!hasRatio || !activeRatio || !previewSize.width || !previewSize.height) return null;
-    const isPortraitPreview = previewSize.height >= previewSize.width;
-    const targetRatio = getEffectiveTargetRatio(previewSize.width, previewSize.height, activeRatio);
-
-    if (isPortraitPreview) {
-      const guideWidth = previewSize.width;
-      return { width: guideWidth, height: guideWidth / targetRatio };
-    }
-
-    const guideHeight = previewSize.height;
-    return { width: guideHeight * targetRatio, height: guideHeight };
+    if (!hasRatio || !activeRatio || !cameraFrameStyle) return null;
+    const longOverShort = Math.max(activeRatio[0], activeRatio[1]) / Math.min(activeRatio[0], activeRatio[1]);
+    return fitAspect(cameraFrameStyle.width, cameraFrameStyle.height, longOverShort);
   })();
   const overlayMaskStyle = (() => {
     if (!ratioGuideStyle) return null;
@@ -601,12 +585,10 @@ export const CameraRoll: React.FC<CameraRollProps> = props => {
           facing={facing}
           flash={flash}
           nativeCameraRatio={nativeCameraRatio}
-          pictureSize={pictureSize}
-          ratioGuideStyle={ratioGuideStyle}
-          syncPictureSize={syncPictureSize}
+          cameraFrameStyle={cameraFrameStyle}
           onCameraOrientationChange={setCameraOrientation}
           onPreviewLayout={onPreviewLayout}
-          onZoomChange={updateCurrentZoom}
+          onZoomChange={noopZoomChange}
         />
       )}
       {hasRatio && ratioGuideStyle && !imageUri && (

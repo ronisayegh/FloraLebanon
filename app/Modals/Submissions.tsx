@@ -71,6 +71,12 @@ const ObservationItem = ({ item, onPress }: { item: Submission; onPress: () => v
           <View style={[styles.statusBadge, { backgroundColor: badgeBg }]}>
             <ThemedTxt text={statusLabelMap[item.status]} color={badgeText} fontSize={12} fontWeight="700" />
           </View>
+          {item.adminComment?.trim() ? (
+            <View style={styles.feedbackHint}>
+              <Ionicons name="chatbubble-ellipses-outline" size={12} color={MainColor} />
+              <ThemedTxt text="Feedback" color={MainColor} fontSize={11} fontWeight="600" style={styles.feedbackHintTxt} />
+            </View>
+          ) : null}
         </View>
       </ThemedView>
     </TouchableOpacity>
@@ -285,8 +291,17 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
-  rowActions: {
+  feedbackHint: {
     flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 4,
+  },
+  feedbackHintTxt: {
+    marginLeft: 3,
+  },
+  rowActions: {
+    flexDirection: 'column',
     alignItems: 'center',
     marginLeft: 12,
   },

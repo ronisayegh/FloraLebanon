@@ -30,6 +30,9 @@ import { Platform } from 'react-native';
 
 const API_PREFIX = '/v1';
 const REQUEST_TIMEOUT = 10000;
+// Multi-photo submissions upload several megabytes in one request; the default
+// 10s timeout made them fail (and get queued as "no internet") on normal mobile data.
+const SUBMISSION_UPLOAD_TIMEOUT = 180000;
 const nowIso = () => new Date().toISOString();
 
 type HttpMethod = 'get' | 'post' | 'put' | 'patch' | 'delete';
@@ -240,11 +243,12 @@ export const fetchFormURL: <T>(path: string, formData: FormData, method?: Exclud
   method = 'post',
 ) => fetchURL(path, formData, 'form', method);
 
-export const fetchProtectedFormURL: <T>(path: string, formData: FormData, method?: Exclude<HttpMethod, 'get'>) => Promise<ApiResponse<T>> = (
-  path,
-  formData,
-  method = 'post',
-) => fetchURL(path, formData, 'form', method, undefined, { requiresAuth: true });
+export const fetchProtectedFormURL: <T>(
+  path: string,
+  formData: FormData,
+  method?: Exclude<HttpMethod, 'get'>,
+  config?: AxiosRequestConfig,
+) => Promise<ApiResponse<T>> = (path, formData, method = 'post', config) => fetchURL(path, formData, 'form', method, config, { requiresAuth: true });
 
 export const downloadFileAndGetContentType = async (uri: string) => {
   try {
@@ -353,7 +357,7 @@ export const CreateSubmission = async (input: {
       type: image.type || 'image/jpeg',
     } as any);
   });
-  return fetchProtectedFormURL<Submission>('/submissions', formData, 'post');
+  return fetchProtectedFormURL<Submission>('/submissions', formData, 'post', { timeout: SUBMISSION_UPLOAD_TIMEOUT });
 };
 
 export const GetMySubmissions = async () => normalizeSubmissionListResponse(await getProtectedURL<Submission[]>('/submissions/me'));

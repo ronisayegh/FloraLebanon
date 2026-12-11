@@ -1,0 +1,63 @@
+diff --git a/node_modules/expo-camera/android/src/main/java/expo/modules/camera/ExpoCameraView.kt b/node_modules/expo-camera/android/src/main/java/expo/modules/camera/ExpoCameraView.kt
+index fc56526..bc5938f 100644
+--- a/node_modules/expo-camera/android/src/main/java/expo/modules/camera/ExpoCameraView.kt
++++ b/node_modules/expo-camera/android/src/main/java/expo/modules/camera/ExpoCameraView.kt
+@@ -25,6 +25,8 @@ import androidx.camera.core.Camera
+ import androidx.camera.core.CameraInfo
+ import androidx.camera.core.CameraSelector
+ import androidx.camera.core.CameraState
++import androidx.lifecycle.LiveData
++import androidx.lifecycle.Observer
+ import androidx.camera.core.DisplayOrientedMeteringPointFactory
+ import androidx.camera.core.FocusMeteringAction
+ import androidx.camera.core.ImageAnalysis
+@@ -123,6 +125,8 @@ class ExpoCameraView(
+   private var activeRecording: Recording? = null
+ 
+   private var cameraProvider: ProcessCameraProvider? = null
++  private var cameraStateLiveData: LiveData<CameraState>? = null
++  private var cameraStateObserver: Observer<CameraState>? = null
+   private var imageCaptureUseCase: ImageCapture? = null
+   private var imageAnalysisUseCase: ImageAnalysis? = null
+   private var recorder: Recorder? = null
+@@ -593,8 +597,21 @@ class ExpoCameraView(
+     camera?.cameraControl?.setZoomRatio(targetZoomRatio)
+   }
+ 
++  // Patched (FloraLebanon): the original observed cameraState on every bind with the
++  // Activity as owner and never removed the observer, so each camera open leaked an
++  // observer (and this view) and camera responsiveness degraded over a long session.
++  private fun removeCameraStateObserver() {
++    val observer = cameraStateObserver
++    if (observer != null) {
++      cameraStateLiveData?.removeObserver(observer)
++    }
++    cameraStateObserver = null
++    cameraStateLiveData = null
++  }
++
+   private fun observeCameraState(cameraInfo: CameraInfo) {
+-    cameraInfo.cameraState.observe(currentActivity) {
++    removeCameraStateObserver()
++    val observer = Observer<CameraState> {
+       when (it.type) {
+         CameraState.Type.OPEN -> {
+           onCameraReady(Unit)
+@@ -604,6 +621,9 @@ class ExpoCameraView(
+         else -> {}
+       }
+     }
++    cameraStateLiveData = cameraInfo.cameraState
++    cameraStateObserver = observer
++    cameraInfo.cameraState.observe(currentActivity, observer)
+   }
+ 
+   @OptIn(ExperimentalCamera2Interop::class)
+@@ -798,6 +818,7 @@ class ExpoCameraView(
+   }
+ 
+   fun cleanupCamera() {
++    removeCameraStateObserver()
+     orientationEventListener.disable()
+     cancelCoroutineScope()
+     cameraProvider?.unbindAll()

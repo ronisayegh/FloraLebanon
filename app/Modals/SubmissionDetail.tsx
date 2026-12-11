@@ -19,6 +19,12 @@ const statusLabelMap: Record<SubmissionStatus, string> = {
   REJECTED: 'Rejected',
 };
 
+// Admin feedback is written in the CMS review dialog and stored as adminComment.
+const feedbackColorMap: Partial<Record<SubmissionStatus, string>> = {
+  VERIFIED: '#2E9B4B',
+  REJECTED: '#B42318',
+};
+
 const fitImageToScreen = (width: number, height: number) => {
   const { width: screenWidth, height: screenHeight } = Dimensions.get('window');
   const scale = Math.min(screenWidth / width, screenHeight / height, 1);
@@ -193,6 +199,11 @@ export default function SubmissionDetailScreen() {
     ];
   }, [isQueuedMode, queuedSubmission, submission]);
 
+  const reviewerFeedback = !isQueuedMode && submission?.adminComment?.trim() ? submission.adminComment.trim() : null;
+  const reviewerName = [submission?.reviewedByUser?.firstName, submission?.reviewedByUser?.lastName].filter(Boolean).join(' ');
+  const feedbackColor = (submission && feedbackColorMap[submission.status]) || MainColor;
+  const feedbackIcon = submission?.status === 'REJECTED' ? 'close-circle-outline' : submission?.status === 'VERIFIED' ? 'checkmark-circle-outline' : 'chatbubble-ellipses-outline';
+
   const handleRetryQueued = React.useCallback(async () => {
     if (!queueId) return;
 
@@ -280,11 +291,27 @@ export default function SubmissionDetailScreen() {
                   <ThemedTxt text="Observation Details" color={MainColor} rem={1} fontWeight="500" style={styles.sectionTitle} />
                   {detailRows.map(row => (
                     <View key={row.label} style={styles.detailRow}>
-                      <ThemedTxt text={row.label} variant="Secondary" rem={0.875} />
+                      <ThemedTxt text={row.label} variant="Secondary" rem={0.875} style={styles.detailLabel} />
                       <ThemedTxt text={row.value} color={MainColor} rem={0.875} style={styles.detailValue} />
                     </View>
                   ))}
                 </Card>
+
+                {reviewerFeedback && submission ? (
+                  <Card showBorder borderColor={feedbackColor} style={styles.sectionCard}>
+                    <View style={styles.feedbackHeader}>
+                      <Ionicons name={feedbackIcon} size={20} color={feedbackColor} />
+                      <ThemedTxt text="Reviewer feedback" color={feedbackColor} rem={1} fontWeight="500" style={styles.feedbackTitle} />
+                    </View>
+                    <ThemedTxt text={reviewerFeedback} rem={0.9} />
+                    <ThemedTxt
+                      text={`${statusLabelMap[submission.status]}${submission.reviewedAt ? ` on ${formatDate(submission.reviewedAt)}` : ''}${reviewerName ? ` by ${reviewerName}` : ''}`}
+                      variant="Secondary"
+                      rem={0.75}
+                      style={GlobalStyle.tMar8}
+                    />
+                  </Card>
+                ) : null}
 
                 <Card showBorder borderColor={MainColor} style={styles.sectionCard}>
                   <ThemedTxt
@@ -394,6 +421,14 @@ const styles = StyleSheet.create({
     borderColor: MainColor,
     marginBottom: 16,
   },
+  feedbackHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  feedbackTitle: {
+    marginLeft: 6,
+  },
   sectionTitle: {
     marginBottom: 10,
   },
@@ -404,9 +439,15 @@ const styles = StyleSheet.create({
     marginTop: 10,
     gap: 12,
   },
+  // Values read left-to-right next to a fixed-width label column. They were
+  // right-aligned, so wrapped values (IDs, reasons, coordinates) looked RTL.
+  detailLabel: {
+    width: '38%',
+  },
   detailValue: {
     flex: 1,
-    textAlign: 'right',
+    textAlign: 'left',
+    writingDirection: 'ltr',
   },
   actionButton: {
     minWidth: 180,
