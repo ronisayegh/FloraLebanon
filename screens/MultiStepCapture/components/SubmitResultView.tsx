@@ -1,5 +1,6 @@
 import { Card, SafeInsetsWrapper, ThemedBtnTxt, ThemedTxt, ThemedView } from '@/components/basic';
 import { MainColor } from '@/constants/Config';
+import { useDefaultContext } from '@/hooks';
 import { GlobalStyle } from '@/styles';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
@@ -32,12 +33,22 @@ const renderMessageWithLinks = (message: string) => {
   );
 };
 
-const renderResultHint = (kind: SubmitResultState['kind']) => {
+const renderResultHint = (kind: SubmitResultState['kind'], queueReasonCode?: string) => {
   if (kind === 'queued') {
     return (
       <ThemedView style={[styles.resultHint, styles.queueReminder]}>
         <ThemedTxt text="Your observation is saved, but not submitted yet." color={MainColor} fontWeight="700" rem={1} center />
-        <ThemedTxt text="Log in or sign up later to submit it from your queue." variant="Secondary" center rem={0.875} style={styles.queueReminderText} />
+        <ThemedTxt
+          text={
+            queueReasonCode === 'NO_USER'
+              ? 'Log in or sign up later to submit it from your queue.'
+              : 'It will be sent automatically from your queue.'
+          }
+          variant="Secondary"
+          center
+          rem={0.875}
+          style={styles.queueReminderText}
+        />
       </ThemedView>
     );
   }
@@ -54,20 +65,69 @@ const renderResultHint = (kind: SubmitResultState['kind']) => {
   );
 };
 
+type UploadStatus = { state: 'preparing' | 'uploading' | 'waiting' | 'sent'; fraction: number; message?: string };
+
+// Live status of an observation that is uploading in the background.
+const useUploadStatus = (queueId?: string): UploadStatus | null => {
+  const { SubmissionQueueContext } = useDefaultContext();
+  if (!queueId) return null;
+  const fraction = SubmissionQueueContext.uploadProgress[queueId];
+  const queued = SubmissionQueueContext.value.find(item => item.id === queueId);
+  if (fraction !== undefined) return { state: fraction > 0 ? 'uploading' : 'preparing', fraction };
+  if (!queued) return { state: 'sent', fraction: 1 };
+  if (queued.reason.code === 'UPLOADING') return { state: 'preparing', fraction: 0 };
+  return { state: 'waiting', fraction: 0, message: queued.reason.message };
+};
+
+const UploadStatusPanel = ({ status }: { status: UploadStatus }) => {
+  const percent = Math.round(status.fraction * 100);
+  const title =
+    status.state === 'sent'
+      ? 'Sent successfully'
+      : status.state === 'uploading'
+        ? `Uploading ${percent}%`
+        : status.state === 'preparing'
+          ? 'Preparing photos for upload...'
+          : 'Waiting to upload';
+  const detail =
+    status.state === 'sent'
+      ? 'Thank you for contributing to Lebanon biodiversity research.'
+      : status.state === 'waiting'
+        ? `${status.message} It will be sent automatically.`
+        : 'You can leave this screen. The upload continues while the app is open.';
+
+  return (
+    <ThemedView style={[styles.resultHint, styles.queueReminder]}>
+      <ThemedTxt text={title} color={status.state === 'sent' ? '#2E9B4B' : MainColor} fontWeight="700" rem={1} center />
+      {status.state !== 'sent' && status.state !== 'waiting' ? (
+        <View style={styles.progressTrack}>
+          <View style={[styles.progressFill, { width: `${Math.max(4, percent)}%` }]} />
+        </View>
+      ) : null}
+      <ThemedTxt text={detail} variant="Secondary" center rem={0.875} style={styles.queueReminderText} />
+    </ThemedView>
+  );
+};
+
 const SubmitResultView = ({ submitResult, onBack, onReset }: SubmitResultViewProps) => {
   const router = useRouter();
   const primaryLabel = submitResult.kind === 'error' ? 'Back' : 'Done';
+  const uploadStatus = useUploadStatus(submitResult.kind === 'uploading' ? submitResult.queueId : undefined);
+  const iconName =
+    submitResult.kind === 'success' || uploadStatus?.state === 'sent'
+      ? 'checkmark-circle'
+      : submitResult.kind === 'uploading'
+        ? 'cloud-upload-outline'
+        : submitResult.kind === 'queued'
+          ? 'time-outline'
+          : 'alert-circle-outline';
+  const iconColor = submitResult.kind === 'success' || uploadStatus?.state === 'sent' ? '#2E9B4B' : submitResult.kind === 'error' ? '#B42318' : MainColor;
 
   return (
     <SafeInsetsWrapper>
       <ThemedView style={[GlobalStyle.flex, styles.submitStateScreen]} variant="Container">
         <Card style={styles.submitResultCard}>
-          <Ionicons
-            name={submitResult.kind === 'success' ? 'checkmark-circle' : submitResult.kind === 'queued' ? 'time-outline' : 'alert-circle-outline'}
-            size={56}
-            color={submitResult.kind === 'success' ? '#2E9B4B' : submitResult.kind === 'queued' ? MainColor : '#B42318'}
-            style={styles.submitStateIcon}
-          />
+          <Ionicons name={iconName} size={56} color={iconColor} style={styles.submitStateIcon} />
           <ThemedTxt text={submitResult.title} color={MainColor} fontWeight="700" rem={1.25} center />
           {renderMessageWithLinks(submitResult.message)}
 
@@ -83,7 +143,7 @@ const SubmitResultView = ({ submitResult, onBack, onReset }: SubmitResultViewPro
             ))}
           </Card>
 
-          {renderResultHint(submitResult.kind)}
+          {uploadStatus ? <UploadStatusPanel status={uploadStatus} /> : renderResultHint(submitResult.kind, submitResult.queueReasonCode)}
 
           <View style={styles.resultActions}>
             {submitResult.kind === 'queued' && submitResult.queueReasonCode === 'NO_USER' ? (
@@ -99,7 +159,7 @@ const SubmitResultView = ({ submitResult, onBack, onReset }: SubmitResultViewPro
               text={primaryLabel}
               buttonStyle={styles.resultPrimaryButton}
               onPress={() => {
-                if (submitResult.kind === 'success' || submitResult.kind === 'queued') router.replace('/Modals/Submissions');
+                if (submitResult.kind !== 'error') router.replace('/Modals/Submissions');
                 else onBack();
               }}
               rem={1.2}
@@ -170,6 +230,18 @@ const styles = StyleSheet.create({
   },
   queueReminderText: {
     marginTop: 6,
+  },
+  progressTrack: {
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#EADDE1',
+    marginTop: 10,
+    overflow: 'hidden',
+  },
+  progressFill: {
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: MainColor,
   },
   resultActions: {
     marginTop: 24,

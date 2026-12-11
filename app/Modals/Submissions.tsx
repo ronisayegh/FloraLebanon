@@ -86,10 +86,15 @@ interface QueuedObservationItemProps {
   createdAt: string;
   imageCount: number;
   photosAvailable: boolean;
+  // Upload progress (0 to 1) while this item is being sent; undefined when idle.
+  uploadProgress?: number;
   onPress: () => void;
 }
 const QueuedObservationItem = (props: QueuedObservationItemProps) => {
-  const { createdAt, imageCount, photosAvailable, onPress } = props;
+  const { createdAt, imageCount, photosAvailable, uploadProgress, onPress } = props;
+  const isUploading = uploadProgress !== undefined;
+  const badgeText = !photosAvailable ? 'Photos Lost' : isUploading ? `Uploading ${Math.round(uploadProgress * 100)}%` : 'Queued';
+  const badgeColor = !photosAvailable ? '#B42318' : isUploading ? MainColor : '#9E0031';
   return (
     <TouchableOpacity activeOpacity={0.92} onPress={onPress} style={styles.observationTouch}>
       <ThemedView variant="Container" style={[GlobalStyle.row, styles.observationRow]}>
@@ -106,8 +111,8 @@ const QueuedObservationItem = (props: QueuedObservationItemProps) => {
           </View>
         </View>
         <View style={styles.rowActions}>
-          <View style={[styles.statusBadge, { backgroundColor: photosAvailable ? '#9E0031' : '#B42318' }]}>
-            <ThemedTxt text={photosAvailable ? 'Queued' : 'Photos Lost'} color="#FFF" fontSize={12} fontWeight="700" />
+          <View style={[styles.statusBadge, { backgroundColor: badgeColor }]}>
+            <ThemedTxt text={badgeText} color="#FFF" fontSize={12} fontWeight="700" />
           </View>
         </View>
       </ThemedView>
@@ -151,6 +156,14 @@ export default function SubmissionsModalScreen() {
       void loadSubmissions();
     }, [refreshQueue, loadSubmissions]),
   );
+
+  // A background upload that finishes removes its queue item: reload the list so the
+  // new submission shows under All Observations.
+  const previousQueueLengthRef = React.useRef(queuedSubmissions.length);
+  React.useEffect(() => {
+    if (queuedSubmissions.length < previousQueueLengthRef.current) void loadSubmissions();
+    previousQueueLengthRef.current = queuedSubmissions.length;
+  }, [queuedSubmissions.length, loadSubmissions]);
 
   const handleRefresh = React.useCallback(async () => {
     setRefreshing(true);
@@ -207,6 +220,7 @@ export default function SubmissionsModalScreen() {
                   createdAt={item.createdAt}
                   imageCount={item.payload.images.length}
                   photosAvailable={item.photosAvailable}
+                  uploadProgress={SubmissionQueueContext.uploadProgress[item.id]}
                   onPress={() => router.push({ pathname: '/Modals/SubmissionDetail', params: { queueId: item.id } } as any)}
                 />
               ))

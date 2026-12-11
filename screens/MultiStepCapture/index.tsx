@@ -2,7 +2,7 @@ import { ModalWithX, SafeInsetsWrapper, ThemedBtnTxt, ThemedTxt, ThemedView } fr
 import { FileType } from '@/constants/Helper';
 import { useDefaultContext } from '@/hooks';
 import { ResolveVillageByCoordinates } from '@/services';
-import { submitSubmissionWithQueue } from '@/services/submission-queue';
+import { queueSubmissionForBackgroundUpload } from '@/services/submission-queue';
 import { GlobalStyle } from '@/styles';
 import * as Location from 'expo-location';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -365,7 +365,9 @@ export default function MultiStepCaptureScreen() {
     setSubmitStage('submitting');
 
     try {
-      const result = await submitSubmissionWithQueue(
+      // Save on the device first and return at once; the upload runs in the background,
+      // so a slow connection no longer holds the person on a spinner for minutes.
+      const item = await queueSubmissionForBackgroundUpload(
         {
           latitude: data.latitude,
           longitude: data.longitude,
@@ -381,40 +383,32 @@ export default function MultiStepCaptureScreen() {
       );
 
       await SubmissionQueueContext.refreshQueue();
+      const totalImagesRow = { label: 'Total Images', value: `${flattenedPhotos.length} ${flattenedPhotos.length === 1 ? 'photo' : 'photos'}` };
 
-      if (result.status === 'success') {
+      if (item.reason.code === 'UPLOADING') {
+        SubmissionQueueContext.startBackgroundUpload(item.id);
         setSubmitResult({
-          kind: 'success',
-          title: 'Your data has been sent successfully!',
-          message: 'Observation saved to %My Submissions%',
+          kind: 'uploading',
+          title: 'Observation saved',
+          message: 'It is uploading in the background. You can keep using the app and follow it in %My Submissions%.',
+          queueId: item.id,
           detailRows: [
-            { label: 'Field Code', value: result.response.fieldCode },
-            { label: 'Date', value: new Date(result.response.submittedAt || result.response.createdAt || new Date().toISOString()).toLocaleDateString() },
+            { label: 'Date', value: new Date(item.createdAt).toLocaleDateString() },
             { label: 'Location', value: `${data.latitude.toFixed(6)}, ${data.longitude.toFixed(6)}` },
-            { label: 'Total Images', value: `${flattenedPhotos.length} ${flattenedPhotos.length === 1 ? 'photo' : 'photos'}` },
+            totalImagesRow,
           ],
         });
-      } else if (result.status === 'queued') {
+      } else {
         setSubmitResult({
           kind: 'queued',
           title: 'Observation saved to queue',
-          message: 'Observation saved to %queue%. ' + result.item.reason.message,
-          queueReasonCode: result.item.reason.code,
+          message: 'Observation saved to %queue%. ' + item.reason.message,
+          queueReasonCode: item.reason.code,
           detailRows: [
-            { label: 'Queue ID', value: result.item.id },
-            { label: 'Queued At', value: new Date(result.item.updatedAt).toLocaleString() },
-            { label: 'Reason', value: result.item.reason.message },
-            { label: 'Total Images', value: `${flattenedPhotos.length} ${flattenedPhotos.length === 1 ? 'photo' : 'photos'}` },
-          ],
-        });
-      } else if (result.status === 'blocked') {
-        setSubmitResult({
-          kind: 'error',
-          title: 'Submission failed',
-          message: result.reason.message,
-          detailRows: [
-            { label: 'Reason', value: result.reason.message },
-            { label: 'Total Images', value: `${flattenedPhotos.length} ${flattenedPhotos.length === 1 ? 'photo' : 'photos'}` },
+            { label: 'Queue ID', value: item.id },
+            { label: 'Queued At', value: new Date(item.updatedAt).toLocaleString() },
+            { label: 'Reason', value: item.reason.message },
+            totalImagesRow,
           ],
         });
       }

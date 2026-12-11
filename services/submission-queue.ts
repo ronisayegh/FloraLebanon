@@ -13,7 +13,7 @@ const RETRY_BACKOFF_MS = [30_000, 2 * 60_000, 5 * 60_000, 15 * 60_000, 60 * 60_0
 let queueDir: Directory | null = null;
 const getQueueDir = () => (queueDir ??= new Directory(Paths.document, 'queuedSubmissions'));
 
-export type QueueReasonCode = 'NO_NETWORK' | 'NO_USER' | 'SERVER_UNAVAILABLE' | 'SERVER_ERROR' | 'VALIDATION_ERROR' | 'PHOTO_LOST' | 'UNKNOWN';
+export type QueueReasonCode = 'UPLOADING' | 'NO_NETWORK' | 'NO_USER' | 'SERVER_UNAVAILABLE' | 'SERVER_ERROR' | 'VALIDATION_ERROR' | 'PHOTO_LOST' | 'UNKNOWN';
 
 export type QueueReason = {
   code: QueueReasonCode;
@@ -61,6 +61,18 @@ export type QueueSyncSummary = {
 };
 
 const nowIso = () => new Date().toISOString();
+
+// Queue items with an upload running right now. The automatic retry and a manual retry
+// can fire at the same time; without this guard the same observation could be sent twice.
+const inFlightUploads = new Set<string>();
+export const isQueuedSubmissionUploading = (queueId: string) => inFlightUploads.has(queueId);
+
+type UploadProgressListener = (queueId: string, fraction: number | null) => void;
+let uploadProgressListener: UploadProgressListener | null = null;
+export const setUploadProgressListener = (listener: UploadProgressListener | null) => {
+  uploadProgressListener = listener;
+};
+const reportUploadProgress = (queueId: string, fraction: number | null) => uploadProgressListener?.(queueId, fraction);
 const buildQueueId = () => `queued-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 
 const isAuthenticatedSession = (session?: AuthSession | null) => session?.status === 'authenticated' && !!session.user;
@@ -93,7 +105,7 @@ const isVisibleToQueueOwner = (item: QueuedSubmission, ownerContext: QueueOwnerC
 };
 
 const isRetryableReason = (reason: QueueReason) => {
-  return reason.code === 'NO_USER' || reason.code === 'NO_NETWORK' || reason.code === 'SERVER_UNAVAILABLE' || reason.code === 'UNKNOWN';
+  return reason.code === 'UPLOADING' || reason.code === 'NO_USER' || reason.code === 'NO_NETWORK' || reason.code === 'SERVER_UNAVAILABLE' || reason.code === 'UNKNOWN';
 };
 
 const getNextAttemptAt = (reason: QueueReason, attempts: number) => {
@@ -406,6 +418,22 @@ export const submitSubmissionWithQueue = async (payload: QueuedSubmissionPayload
 };
 
 export const retryQueuedSubmission = async (queueId: string, session?: AuthSession | null): Promise<SubmissionAttemptResult | null> => {
+  // One attempt per item at a time, guarding the whole attempt: an overlapping attempt
+  // could otherwise write a just-sent item back into the queue and send it twice.
+  if (inFlightUploads.has(queueId)) {
+    const current = (await loadSubmissionQueue()).find(entry => entry.id === queueId);
+    return current ? { status: 'queued', item: current } : null;
+  }
+  inFlightUploads.add(queueId);
+  try {
+    return await attemptQueuedSubmission(queueId, session);
+  } finally {
+    inFlightUploads.delete(queueId);
+    reportUploadProgress(queueId, null);
+  }
+};
+
+const attemptQueuedSubmission = async (queueId: string, session?: AuthSession | null): Promise<SubmissionAttemptResult | null> => {
   const queue = await loadSubmissionQueue();
   let item = queue.find(entry => entry.id === queueId);
   if (!item) return null;
@@ -442,8 +470,10 @@ export const retryQueuedSubmission = async (queueId: string, session?: AuthSessi
     };
   }
 
+  reportUploadProgress(queueId, 0);
+
   try {
-    const response = await CreateSubmission(item.payload);
+    const response = await CreateSubmission(item.payload, { onUploadProgress: fraction => reportUploadProgress(queueId, fraction) });
     if (response.success) {
       await removeQueuedSubmission(queueId);
       return { status: 'success', response: response.data };
@@ -460,6 +490,22 @@ export const retryQueuedSubmission = async (queueId: string, session?: AuthSessi
       item: await updateQueuedSubmissionState(item, reason),
     };
   }
+};
+
+// Saves the observation and its photos on the device right away and returns, so the
+// person is not held on a spinner during the upload. The caller then starts the upload
+// in the background (DefaultContext.startBackgroundUpload); if the app is closed first,
+// the normal queue retry sends it later.
+export const queueSubmissionForBackgroundUpload = async (payload: QueuedSubmissionPayload, session?: AuthSession | null) => {
+  const activeSession = session ?? (await getStoredSessionSnapshot());
+  if (!isAuthenticatedSession(activeSession)) {
+    return enqueueSubmission(payload, buildQueueReason('NO_USER', 'You need to login before it can be submitted.'));
+  }
+  return enqueueSubmission(
+    payload,
+    buildQueueReason('UPLOADING', 'Waiting to upload. It will be sent automatically when there is a connection.'),
+    await getQueueOwnerKey(activeSession),
+  );
 };
 
 export const retryAllQueuedSubmissions = async (session?: AuthSession | null, options?: { onlyDue?: boolean }): Promise<QueueSyncSummary> => {

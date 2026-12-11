@@ -32,7 +32,9 @@ const API_PREFIX = '/v1';
 const REQUEST_TIMEOUT = 10000;
 // Multi-photo submissions upload several megabytes in one request; the default
 // 10s timeout made them fail (and get queued as "no internet") on normal mobile data.
-const SUBMISSION_UPLOAD_TIMEOUT = 180000;
+// Submissions upload in the background (nobody waits on a spinner), so a slow field
+// connection gets up to 10 minutes before the attempt is retried later.
+const SUBMISSION_UPLOAD_TIMEOUT = 600000;
 const nowIso = () => new Date().toISOString();
 
 type HttpMethod = 'get' | 'post' | 'put' | 'patch' | 'delete';
@@ -338,7 +340,7 @@ export const CreateSubmission = async (input: {
   collectedAt?: string;
   photoSteps: SubmissionPhotoStepInput[];
   images: FileType[];
-}) => {
+}, options?: { onUploadProgress?: (fraction: number) => void }) => {
   const preparedImages = await PrepareSubmissionImages(input.images);
   const formData = new FormData();
   formData.append('latitude', String(input.latitude));
@@ -357,7 +359,15 @@ export const CreateSubmission = async (input: {
       type: image.type || 'image/jpeg',
     } as any);
   });
-  return fetchProtectedFormURL<Submission>('/submissions', formData, 'post', { timeout: SUBMISSION_UPLOAD_TIMEOUT });
+  const onUploadProgress = options?.onUploadProgress;
+  return fetchProtectedFormURL<Submission>('/submissions', formData, 'post', {
+    timeout: SUBMISSION_UPLOAD_TIMEOUT,
+    onUploadProgress: onUploadProgress
+      ? event => {
+          if (event.total) onUploadProgress(Math.min(1, event.loaded / event.total));
+        }
+      : undefined,
+  });
 };
 
 export const GetMySubmissions = async () => normalizeSubmissionListResponse(await getProtectedURL<Submission[]>('/submissions/me'));

@@ -20,6 +20,7 @@ import {
   removeQueuedSubmission,
   retryAllQueuedSubmissions,
   retryQueuedSubmission,
+  setUploadProgressListener,
 } from '../services/submission-queue';
 import { registerNotificationDeviceTokenForSession, unregisterCurrentNotificationDeviceToken } from '../services/notifications';
 import useCachedResources from './LoadResources';
@@ -55,6 +56,9 @@ export type SubmissionQueueStateType = {
   retryAll: () => Promise<QueueSyncSummary>;
   retryOne: (queueId: string) => Promise<SubmissionAttemptResult | null>;
   removeOne: (queueId: string) => Promise<void>;
+  // Upload progress (0 to 1) of queue items being sent right now, by queue id.
+  uploadProgress: Record<string, number>;
+  startBackgroundUpload: (queueId: string) => void;
 };
 export type DefaultContextType = {
   SessionContext: SessionStateType;
@@ -81,6 +85,7 @@ export const DefaultContextProvider: React.FC<{ children: React.ReactNode }> = (
   const [session, setSessionState] = useState<AuthSession>(sessionData);
   const [queuedSubmissions, setQueuedSubmissions] = useState<QueuedSubmission[]>([]);
   const [isQueueSyncing, setQueueSyncing] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<Record<string, number>>({});
   const [isCustomSplashMinimumDone, setCustomSplashMinimumDone] = useState(false);
   const sessionRef = useRef(session);
   const hasUserSessionOverrideRef = useRef(false);
@@ -148,6 +153,38 @@ export const DefaultContextProvider: React.FC<{ children: React.ReactNode }> = (
       } finally {
         setQueueSyncing(false);
       }
+    },
+    [refreshQueue],
+  );
+
+  useEffect(() => {
+    setUploadProgressListener((queueId, fraction) => {
+      setUploadProgress(current => {
+        if (fraction === null) {
+          if (!(queueId in current)) return current;
+          const next = { ...current };
+          delete next[queueId];
+          return next;
+        }
+        // Skip tiny steps so a large upload does not re-render the screen hundreds of times.
+        if (current[queueId] !== undefined && fraction < 1 && fraction - current[queueId]! < 0.02) return current;
+        return { ...current, [queueId]: fraction };
+      });
+    });
+    return () => setUploadProgressListener(null);
+  }, []);
+
+  const startBackgroundUpload = useCallback(
+    (queueId: string) => {
+      void (async () => {
+        try {
+          await retryQueuedSubmission(queueId, sessionRef.current);
+        } catch (_error) {
+          // The item stays in the queue and the normal retry picks it up later.
+        } finally {
+          await refreshQueue();
+        }
+      })();
     },
     [refreshQueue],
   );
@@ -234,8 +271,17 @@ export const DefaultContextProvider: React.FC<{ children: React.ReactNode }> = (
   const ThemeContext: ThemeStateType = useMemo(() => ({ value: theme, Set: SetTheme }), [theme]);
   const RandomContext: RandomDataStateType = useMemo(() => ({ value: randomData, Set: setRandomData }), [randomData]);
   const SubmissionQueueContext: SubmissionQueueStateType = useMemo(
-    () => ({ value: queuedSubmissions, isSyncing: isQueueSyncing, refreshQueue, retryAll, retryOne, removeOne }),
-    [isQueueSyncing, queuedSubmissions, refreshQueue, removeOne, retryAll, retryOne],
+    () => ({
+      value: queuedSubmissions,
+      isSyncing: isQueueSyncing,
+      refreshQueue,
+      retryAll,
+      retryOne,
+      removeOne,
+      uploadProgress,
+      startBackgroundUpload,
+    }),
+    [isQueueSyncing, queuedSubmissions, refreshQueue, removeOne, retryAll, retryOne, startBackgroundUpload, uploadProgress],
   );
   const contextValue = useMemo(
     () => ({ SessionContext, ThemeContext, RandomContext, SubmissionQueueContext, isLoaded }),
