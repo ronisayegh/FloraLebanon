@@ -25,6 +25,8 @@ import { registerNotificationDeviceTokenForSession, unregisterCurrentNotificatio
 import useCachedResources from './LoadResources';
 import { usePhoneFramePreview } from './usePhoneFramePreview';
 
+const LOGOUT_UNREGISTER_TIMEOUT_MS = 4000;
+
 SplashScreen.preventAutoHideAsync();
 
 export type CacheType = { images: Map<string, { uri: string; size?: { w: number; h: number } }> };
@@ -191,17 +193,18 @@ export const DefaultContextProvider: React.FC<{ children: React.ReactNode }> = (
     isLoggingOutRef.current = true;
 
     try {
+      // Unregister the push token while the auth token still exists: the request needs
+      // it, so unregistering after clearToken() never reached the server and tokens piled
+      // up. Capped so a slow network can't hold up logout.
+      await Promise.race([
+        unregisterCurrentNotificationDeviceToken().catch(() => null),
+        new Promise(resolve => setTimeout(resolve, LOGOUT_UNREGISTER_TIMEOUT_MS)),
+      ]);
       await SecureStoreManager.clearToken();
       await setSession(fallbackSession);
     } finally {
       isLoggingOutRef.current = false;
     }
-
-    void (async () => {
-      try {
-        await unregisterCurrentNotificationDeviceToken();
-      } catch (_error) {}
-    })();
 
     return fallbackSession;
   }, [setSession]);

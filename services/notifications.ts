@@ -9,6 +9,12 @@ import { RegisterNotificationDeviceToken, UnregisterNotificationDeviceToken } fr
 const NOTIFICATION_CHANNEL_ID = 'default';
 const EXPO_PUSH_TOKEN_TIMEOUT_MS = 10000;
 const EXPO_PROJECT_ID = Constants.easConfig?.projectId || Constants.expoConfig?.extra?.eas?.projectId;
+// Push tokens are only registered from builds of the production Expo project.
+// Tokens from other projects (e.g. the "test" EAS profile under a personal account)
+// made the server's Expo push requests mix projects, and Expo then rejected every
+// notification in the batch ("must be for the same project").
+const PRODUCTION_EXPO_PROJECT_ID = '7594bff4-1804-4244-aa48-c063f5672a97';
+const IS_PUSH_PROJECT = EXPO_PROJECT_ID === PRODUCTION_EXPO_PROJECT_ID;
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
@@ -104,6 +110,13 @@ export async function registerNotificationDeviceTokenForSession(session: AuthSes
   }
 
   if (session.status !== 'authenticated' || !session.user || session.user.role === 'GUEST') {
+    return null;
+  }
+
+  if (!IS_PUSH_PROJECT) {
+    // A non-production build may have registered its token before this fix: remove it.
+    Logging.Logger.warn('NOTIFICATION_SKIPPED_NON_PRODUCTION_PROJECT', { projectId: EXPO_PROJECT_ID });
+    await unregisterCurrentNotificationDeviceToken();
     return null;
   }
 
